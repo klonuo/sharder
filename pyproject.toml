@@ -1,0 +1,10 @@
+[project]
+name = "sharder"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "duckdb>=2.0.1",
+    "httpx2>=2.16.2",
+    "loguru>=0.8.0",
+    "lxml>=6.1.3",
+]
