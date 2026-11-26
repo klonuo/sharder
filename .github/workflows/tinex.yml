@@ -36,7 +36,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install duckdb httpx loguru lxml
+        run: pip install duckdb httpx2 loguru lxml
 
       - name: Scrape shard ${{ matrix.shard }}
         env:
