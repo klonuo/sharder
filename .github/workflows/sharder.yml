@@ -18,7 +18,7 @@ env:
   SHARDS: 24
 
 jobs:
-  sharders:
+  shards:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -29,18 +29,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
 
-      - name: Install dependencies
-        run: pip install duckdb httpx2 loguru lxml
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Sync dependencies
+        run: uv sync --locked
 
       - name: Scrape shard ${{ matrix.shard }}
         env:
           BASE_URL: ${{ secrets.BASE_URL }}
         run: >-
-          python main.py
+          uv run python main.py
           --shard ${{ matrix.shard }}
           --shards ${{ env.SHARDS }}
           --out out/sharder_${{ matrix.shard }}.duckdb
@@ -55,19 +57,21 @@ jobs:
           retention-days: 7
 
   merge:
-    needs: sharders
+    needs: shards
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
 
-      - name: Install dependencies
-        run: pip install duckdb httpx2 loguru lxml
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Sync dependencies
+        run: uv sync --locked
 
       - uses: actions/download-artifact@v4
         with:
@@ -76,13 +80,13 @@ jobs:
           merge-multiple: true
 
       - name: Merge shards
-        run: python main.py --merge out --out sharder.duckdb
+        run: uv run python main.py --merge out --out tinex.duckdb
 
       - name: Report tables
-        run: python -c "import duckdb; c=duckdb.connect('sharder.duckdb'); print(c.execute('show tables').fetchall()); print(c.execute('select count(*) from information_schema.tables').fetchone())"
+        run: uv run python -c "import duckdb; c=duckdb.connect('tinex.duckdb'); print(c.execute('show tables').fetchall()); print(c.execute('select count(*) from information_schema.tables').fetchone())"
 
       - uses: actions/upload-artifact@v4
         with:
           name: sharder
-          path: sharder.duckdb
+          path: tinex.duckdb
           retention-days: 7
