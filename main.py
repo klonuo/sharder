@@ -197,7 +197,7 @@ def write(con: duckdb.DuckDBPyConnection, table: str, rows: list[tuple]) -> None
         con.executemany(f'insert into "{table}" values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', rows)
 
 
-def scrape_market(client: Client, con: duckdb.DuckDBPyConnection, org: str, name: str, now: datetime) -> int:
+def process(client: Client, con: duckdb.DuckDBPyConnection, org: str, name: str, now: datetime) -> int:
     first = client.get(f'{BASE}?page=1&perPage={PER_PAGE}&org={org}')
     articles = parse_articles(first.content)
     if not articles:
@@ -274,13 +274,21 @@ def main() -> None:
 
         now = datetime.now().replace(microsecond=0)
         total = 0
+        published = 0
+        failed = []
         for org, name in picked:
             try:
-                total += scrape_market(client, con, org, name, now)
+                rows = process(client, con, org, name, now)
+                total += rows
+                published += bool(rows)
             except Exception:  # noqa: BLE001
                 logger.exception(f'{name}: failed, left out of this shard')
+                failed.append(name)
 
-        logger.info(f'{args.out}: {total} rows from {len(picked)} markets in {client.requests} requests')
+        logger.info(f'{args.out}: {total} rows from {published} of {len(picked)} markets in {client.requests} requests')
+        if failed:
+            logger.error(f'{len(failed)} markets failed: {", ".join(failed)}')
+            raise SystemExit(1)
     finally:
         con.close()
         client.close()

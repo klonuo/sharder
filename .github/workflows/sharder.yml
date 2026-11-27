@@ -38,7 +38,7 @@ jobs:
       - name: Sync dependencies
         run: uv sync --locked
 
-      - name: Scrape shard ${{ matrix.shard }}
+      - name: Process shard ${{ matrix.shard }}
         env:
           BASE_URL: ${{ secrets.BASE_URL }}
         run: >-
