@@ -6,8 +6,6 @@ on:
       limit:
         description: Only this many per shard (smoke test, 0 = all)
         default: '0'
-  schedule:
-    - cron: '20 3 * * *'
 
 concurrency:
   group: sharder
@@ -69,7 +67,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install duckdb
+        run: pip install duckdb httpx2 loguru lxml
 
       - uses: actions/download-artifact@v4
         with:
