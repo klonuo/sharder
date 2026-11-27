@@ -27,10 +27,10 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v9
 
       - name: Set up Python
         run: uv python install 3.13
@@ -48,7 +48,7 @@ jobs:
           --out out/sharder_${{ matrix.shard }}.duckdb
           --limit ${{ github.event.inputs.limit || '0' }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: sharder-shard-${{ matrix.shard }}
@@ -62,10 +62,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v9
 
       - name: Set up Python
         run: uv python install 3.13
@@ -73,7 +73,7 @@ jobs:
       - name: Sync dependencies
         run: uv sync --locked
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: sharder-shard-*
           path: out
@@ -85,7 +85,7 @@ jobs:
       - name: Report tables
         run: uv run python -c "import duckdb; c=duckdb.connect('tinex.duckdb'); print(c.execute('show tables').fetchall()); print(c.execute('select count(*) from information_schema.tables').fetchone())"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sharder
           path: tinex.duckdb
