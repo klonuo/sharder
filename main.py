@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import random
 import re
 import time
 from collections import Counter
@@ -17,7 +18,8 @@ BASE = os.environ.get('BASE_URL')
 PER_PAGE = 100
 BURST = 20
 REST = 300.0
-ATTEMPTS = 3
+ATTEMPTS = 5
+STAGGER = 2.0
 TIMEOUT = httpx.Timeout(60.0, connect=15.0)
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -80,17 +82,22 @@ class Client:
             time.sleep(REST)
             self.used = 0
 
+    @staticmethod
+    def _backoff(attempt: int) -> None:
+        delay = min(2.0**attempt, 60.0) * random.uniform(0.5, 1.5)
+        time.sleep(delay)
+
     def get(self, url: str) -> httpx.Response:
         for attempt in range(1, ATTEMPTS + 1):
             self._rest()
+            self.used += 1
+            self.requests += 1
             try:
                 r = self.client.get(url)
             except httpx.RequestError as e:
                 logger.warning(f'{e!r} for {url} (attempt {attempt}/{ATTEMPTS})')
-                time.sleep(2**attempt)
+                self._backoff(attempt)
                 continue
-            self.used += 1
-            self.requests += 1
             if r.status_code == 200:
                 return r
             if r.status_code in (403, 429):
@@ -100,7 +107,7 @@ class Client:
                 continue
             if r.status_code >= 500:
                 logger.warning(f'{r.status_code} for {url} (attempt {attempt}/{ATTEMPTS})')
-                time.sleep(2**attempt)
+                self._backoff(attempt)
                 continue
             r.raise_for_status()
 
@@ -268,6 +275,11 @@ def main() -> None:
     client = Client()
     con = duckdb.connect(str(args.out))
     try:
+        if args.shard:
+            delay = args.shard * STAGGER
+            logger.info(f'shard {args.shard}: waiting {delay:.0f}s before the listing request')
+            time.sleep(delay)
+
         markets = list(get_markets(client).items())
         picked = markets[args.shard :: args.shards][: args.limit or None]
         logger.info(f'shard {args.shard}/{args.shards}: {len(picked)} of {len(markets)} markets')
@@ -287,7 +299,8 @@ def main() -> None:
 
         logger.info(f'{args.out}: {total} rows from {published} of {len(picked)} markets in {client.requests} requests')
         if failed:
-            logger.error(f'{len(failed)} markets failed: {", ".join(failed)}')
+            logger.error(f'{len(failed)} markets failed, left out of this shard: {", ".join(failed)}')
+        if picked and len(failed) == len(picked):
             raise SystemExit(1)
     finally:
         con.close()
