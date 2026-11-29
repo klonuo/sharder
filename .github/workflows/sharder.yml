@@ -41,6 +41,8 @@ jobs:
       - name: Process shard ${{ matrix.shard }}
         env:
           BASE_URL: ${{ secrets.BASE_URL }}
+          TRANSPORT: ${{ vars.TRANSPORT || 'curl' }}
+          IMPERSONATE: ${{ vars.IMPERSONATE || 'chrome' }}
         run: >-
           uv run python main.py
           --shard ${{ matrix.shard }}

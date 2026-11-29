@@ -1,0 +1,114 @@
+name: probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Sync dependencies
+        run: uv sync --locked
+
+      - name: Egress control
+        continue-on-error: true
+        run: |
+          curl -sS -o /dev/null -w 'example.com %{http_code} %{time_total}s\n' --max-time 20 https://example.com
+          curl --version | head -2
+
+      - name: Resolve and connect
+        continue-on-error: true
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+        run: |
+          uv run python - <<'PY'
+          import os, socket, ssl, urllib.parse
+
+          parts = urllib.parse.urlsplit(os.environ['BASE_URL'])
+          host, port = parts.hostname, parts.port or (443 if parts.scheme == 'https' else 80)
+          print(f'scheme={parts.scheme} port={port} path={parts.path!r}')
+
+          try:
+              infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+          except OSError as e:
+              print(f'DNS failed: {e!r}')
+              raise SystemExit(1)
+          for family, _, _, _, addr in infos:
+              print(f'  {family.name} {addr[0]}')
+
+          for family, _, _, _, addr in infos:
+              try:
+                  s = socket.create_connection(addr, timeout=15)
+              except OSError as e:
+                  print(f'tcp {addr[0]}: {e!r}')
+                  continue
+              print(f'tcp {addr[0]}: ok')
+              if parts.scheme != 'https':
+                  s.close()
+                  continue
+              try:
+                  t = ssl.create_default_context().wrap_socket(s, server_hostname=host)
+                  print(f'tls {addr[0]}: {t.version()} {t.cipher()[0]}')
+                  t.close()
+              except OSError as e:
+                  print(f'tls {addr[0]}: {e!r}')
+                  s.close()
+          PY
+
+      - name: curl over each family
+        continue-on-error: true
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+        run: |
+          curl -4 -sS -o /dev/null -w 'ipv4 %{http_code} %{time_total}s\n' --max-time 30 "$BASE_URL" || echo "ipv4 curl exit $?"
+          curl -6 -sS -o /dev/null -w 'ipv6 %{http_code} %{time_total}s\n' --max-time 30 "$BASE_URL" || echo "ipv6 curl exit $?"
+          curl --http1.1 -sS -o /dev/null -w 'http1.1 %{http_code}\n' --max-time 30 "$BASE_URL" || echo "http1.1 curl exit $?"
+          curl -v -o /dev/null --max-time 30 "$BASE_URL" 2>&1 | tail -30
+
+      - name: httpx2
+        continue-on-error: true
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+        run: |
+          uv run python - <<'PY'
+          import os
+          import httpx2 as httpx
+
+          for http2 in (False, True):
+              try:
+                  with httpx.Client(http2=http2, timeout=30) as c:
+                      r = c.get(os.environ['BASE_URL'])
+                      print(f'http2={http2}: {r.status_code} {len(r.content)} bytes {r.http_version}')
+              except Exception as e:
+                  print(f'http2={http2}: {e!r}')
+          PY
+
+      - name: curl_cffi
+        continue-on-error: true
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+        run: |
+          uv run python - <<'PY'
+          import os
+          from curl_cffi import Session
+
+          for profile in (None, 'chrome', 'safari'):
+              try:
+                  with Session(impersonate=profile, timeout=30) as s:
+                      r = s.get(os.environ['BASE_URL'])
+                      print(f'impersonate={profile}: {r.status_code} {len(r.content)} bytes {r.http_version}')
+              except Exception as e:
+                  print(f'impersonate={profile}: {e!r}')
+          PY

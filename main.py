@@ -11,6 +11,9 @@ from pathlib import Path
 
 import duckdb
 import httpx2 as httpx
+from curl_cffi import Session
+from curl_cffi.requests import Response as CurlResponse
+from curl_cffi.requests.exceptions import RequestException
 from loguru import logger
 from lxml import html
 
@@ -20,6 +23,8 @@ BURST = 20
 REST = 300.0
 ATTEMPTS = 5
 STAGGER = 2.0
+TRANSPORT = os.environ.get('TRANSPORT', 'curl')
+IMPERSONATE = os.environ.get('IMPERSONATE', 'chrome')
 TIMEOUT = httpx.Timeout(60.0, connect=15.0)
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -72,7 +77,17 @@ def normalize(name: str) -> str:
 
 class Client:
     def __init__(self) -> None:
-        self.client = httpx.Client(verify=False, follow_redirects=True, headers=HEADERS, timeout=TIMEOUT)
+        if TRANSPORT == 'curl':
+            self.client = Session(
+                impersonate=IMPERSONATE or None,
+                verify=False,
+                max_redirects=10,
+                headers=HEADERS,
+                timeout=(TIMEOUT.connect, TIMEOUT.read),
+            )
+        else:
+            self.client = httpx.Client(verify=False, follow_redirects=True, headers=HEADERS, timeout=TIMEOUT)
+        logger.info(f'transport {TRANSPORT} (impersonate={IMPERSONATE or None})')
         self.used = 0
         self.requests = 0
 
@@ -87,31 +102,35 @@ class Client:
         delay = min(2.0**attempt, 60.0) * random.uniform(0.5, 1.5)
         time.sleep(delay)
 
-    def get(self, url: str) -> httpx.Response:
+    def get(self, url: str) -> httpx.Response | CurlResponse:
+        last: Exception | None = None
         for attempt in range(1, ATTEMPTS + 1):
             self._rest()
             self.used += 1
             self.requests += 1
             try:
                 r = self.client.get(url)
-            except httpx.RequestError as e:
+            except (httpx.RequestError, RequestException) as e:
+                last = e
                 logger.warning(f'{e!r} for {url} (attempt {attempt}/{ATTEMPTS})')
                 self._backoff(attempt)
                 continue
             if r.status_code == 200:
                 return r
             if r.status_code in (403, 429):
+                last = RuntimeError(f'HTTP {r.status_code}')
                 logger.warning(f'{r.status_code} for {url}, resting {REST:.0f}s')
                 time.sleep(REST)
                 self.used = 0
                 continue
             if r.status_code >= 500:
+                last = RuntimeError(f'HTTP {r.status_code}')
                 logger.warning(f'{r.status_code} for {url} (attempt {attempt}/{ATTEMPTS})')
                 self._backoff(attempt)
                 continue
             r.raise_for_status()
 
-        raise RuntimeError(f'gave up on {url}')
+        raise RuntimeError(f'gave up on {url} after {ATTEMPTS} attempts') from last
 
     def close(self) -> None:
         self.client.close()
